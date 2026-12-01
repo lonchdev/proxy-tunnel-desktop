@@ -335,8 +335,16 @@ public sealed class Network : IDisposable
         catch(Exception ex) { await FailedStart(ex); }
         finally { EndOperation(op); Busy=false; gate.Release(); Changed?.Invoke(); }
     }
+    async Task CaptureTransport(string label,Uplink link,CancellationToken token)
+    {
+        Write("Диагностика транспорта · "+label);
+        foreach(var line in await TransportDiagnostics.Capture(Settings.Host,Settings.ServerPort,link,process is {HasExited:false}?process.Id:null,ProtectionArmed,token)) Write(line);
+    }
     async Task FailedStart(Exception error)
     {
+        if(error is not UplinkUnavailableException && boundUplink!=null && process is {HasExited:false})
+            try { await CaptureTransport("сбой на этапе «"+phase+"»",boundUplink,CancellationToken.None); }
+            catch(Exception ex) { Write("Диагностика транспорта недоступна: "+ex.GetType().Name); }
         if(error is UplinkUnavailableException||error is not TunnelSafetyException&&error is not System.ComponentModel.Win32Exception&&(suspended||readUplink()==null))
         { await StopCore(); retry.Reset(); nextRetry=Now; uplinkStability.Reset(); WaitingForNetwork(error.Message); WakeMonitor(); return; }
         if(error is TunnelSafetyException or System.ComponentModel.Win32Exception) Critical(error.Message,"connection-safety");
@@ -385,6 +393,7 @@ public sealed class Network : IDisposable
         RequireCurrentUplink(link,token);
         Write("Маршрут до включения адаптера: "+TransportRoute.Read(Settings.Host,link).Describe(Settings.Host));
         await Launch(ConfigBuilder.Client(Settings,secret,false,physical),token); await WaitReady(token);
+        await CaptureTransport("до включения TUN",link,token);
         Stage("Проверка выхода через VPS"); var pre=await ExitProbe(token);
         await StopCore(); RequireCurrentUplink(link,token); boundUplink=link; Stage("Включение сетевого адаптера");
         await Launch(ConfigBuilder.Client(Settings,secret,true,physical),token); await WaitReady(token);
@@ -393,6 +402,7 @@ public sealed class Network : IDisposable
         var transport=TransportRoute.Read(Settings.Host,link);
         Write("Маршрут после включения адаптера: "+transport.Describe(Settings.Host));
         if(!transport.Matches(link)) throw new TunnelSafetyException("Маршрут транспорта VPS после включения адаптера не использует выбранное физическое подключение «"+link.Name+"». Защита сохранена. "+transport.Describe(Settings.Host));
+        await CaptureTransport("после включения TUN",link,token);
         Stage("Проверка выхода после включения адаптера"); var trace=await ExitProbe(token);
         if(Settings.AllTraffic)
         {

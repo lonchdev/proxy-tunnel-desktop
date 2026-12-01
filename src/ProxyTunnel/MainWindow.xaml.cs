@@ -11,6 +11,11 @@ namespace ProxyTunnelPrototype;
 
 public partial class MainWindow : Window
 {
+    void OpenApplicationFolder(object sender,RoutedEventArgs e)
+    {
+        try { Process.Start(new ProcessStartInfo("explorer.exe"){UseShellExecute=true,ArgumentList={AppContext.BaseDirectory}}); }
+        catch(Exception ex) { ShowNotice("Не удалось открыть папку приложения: "+LogPrivacy.Clean(ex.Message)); }
+    }
     readonly Settings settings;
     readonly Network network;
     readonly System.Windows.Forms.NotifyIcon tray;
