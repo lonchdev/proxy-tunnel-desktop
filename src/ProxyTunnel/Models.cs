@@ -105,10 +105,11 @@ public static class ConfigBuilder
     public static string Client(Settings s, string password, bool tun, string? physicalInterface=null)
     {
         var rules = new List<object> {
-            new { inbound=new[]{"diagnostic"}, action="route", outbound="vps" },
             new { action="sniff", timeout="300ms" },
             new { protocol="dns", action="hijack-dns" },
             new { action="resolve", strategy="ipv4_only" },
+            new { ip_version=6, action="reject" },
+            new { inbound=new[]{"diagnostic"}, action="route", outbound="vps" },
             new { ip_cidr=new[]{s.Host+"/32"}, action="route", outbound="direct" },
             new { ip_is_private=true, action="route", outbound="direct" },
             new { network="icmp", action="reject" }
@@ -119,7 +120,7 @@ public static class ConfigBuilder
             if (s.Domains().Length > 0) rules.Add(new { domain_suffix=s.Domains(), action="route", outbound="vps" });
         }
         var ins = new List<object> { new { type="mixed", tag="diagnostic", listen="127.0.0.1", listen_port=PortBase }, new { type="mixed", tag="browser", listen="127.0.0.1", listen_port=PortBase+3 } };
-        if (tun) ins.Add(new { type="tun", tag="tun", interface_name="ProxyTunnel", address=new[]{"172.29.97.1/30","fdfe:dcba:9797::1/126"}, mtu=1400, auto_route=true, strict_route=true, dns_mode="hijack", stack="mixed" });
+        if (tun) ins.Add(new { type="tun", tag="tun", interface_name="ProxyTunnel", address=new[]{"172.29.97.1/30","fdfe:dcba:9797::1/126"}, mtu=1400, auto_route=true, strict_route=true, route_exclude_address=new[]{s.Host+"/32"}, dns_mode="hijack", stack="mixed" });
         return JsonSerializer.Serialize(new {
             log=new { level="info", timestamp=true },
             dns=new {

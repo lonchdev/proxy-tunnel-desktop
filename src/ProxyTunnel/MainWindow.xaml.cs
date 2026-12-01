@@ -92,6 +92,11 @@ public partial class MainWindow : Window
         }
     }
     void ModeChanged(object sender,RoutedEventArgs e) { if(!loading) RefreshMode(); }
+    void CopyNotice(object sender,RoutedEventArgs e)
+    {
+        try { Clipboard.SetText(NoticeText.Text); }
+        catch(Exception ex) { network.ReportError(new IOException("Не удалось скопировать сообщение: "+ex.Message)); }
+    }
     void RefreshMode()
     {
         var all=AllTrafficBox.IsChecked==true;

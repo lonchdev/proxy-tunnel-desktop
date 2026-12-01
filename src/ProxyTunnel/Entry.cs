@@ -13,6 +13,7 @@ public static class Entry
     {
         if(args.Length==2&&args[0]=="--apply-update") return UpdateInstaller.Run(args[1]);
         if(args.Contains("--desktop-test")) return DesktopTests.Run();
+        if(args.Contains("--routing-test")) return RoutingTests.Run();
         if(args.Contains("--update-test")) return UpdateTests.Run();
         if(args.Contains("--disable-kill-switch"))
         {

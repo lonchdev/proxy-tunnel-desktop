@@ -267,7 +267,12 @@ public sealed class Network : IDisposable
                 try { await observer.ExecuteAsync(timeout.Token); return VpsLogs.AddObserver(report,observer.Result,observer.Error,observer.ExitStatus??-1,at,offset,received-sent,path,label??LogPeriods.Label(period)); }
                 catch(Exception ex) when(ex is not OperationCanceledException) { return report with {Text=report.Text+"\nИстория наблюдателя не получена: "+LogPrivacy.Clean(ex.GetBaseException().Message),ObserverError=true}; }
             }
-        },timeout.Token); } finally { vpsReadGate.Release(); }
+        },timeout.Token); }
+        catch(OperationCanceledException) when(!cancellation.IsCancellationRequested&&!lifetime.IsCancellationRequested)
+        {
+            throw new TimeoutException("За 30 секунд не удалось получить журнал VPS ("+(throughTunnel?"SSH внутри туннеля":"SSH напрямую")+"). "+(throughTunnel?"При нестабильном канале серверный журнал также может быть недоступен. ":"")+"Повторите получение после восстановления связи.");
+        }
+        finally { vpsReadGate.Release(); }
     }
     public async Task Prepare(string password)
     {
@@ -337,7 +342,7 @@ public sealed class Network : IDisposable
         if(error is TunnelSafetyException or System.ComponentModel.Win32Exception) Critical(error.Message,"connection-safety");
         else Warning("Подключение не завершено на этапе «"+phase+"»: "+error.GetBaseException().Message,"connection-start");
         await StopCore();
-        if(error is TunnelSafetyException) wanted=false;
+        if(error is TunnelSafetyException) { wanted=false; CaptureIncident("Проверка безопасности подключения: "+error.Message); }
         retry.Failed();
         nextRetry=Now+retry.Delay;
         if(retry.Failures>=3) { Critical("Три или более попытки подключения не удались. Нужна проверка журнала. "+error.GetBaseException().Message,"reconnect-failed"); CaptureIncident("Не удаётся восстановить канал: "+error.GetBaseException().Message); }
@@ -357,6 +362,7 @@ public sealed class Network : IDisposable
     async Task Start(CancellationToken token,bool reconnect=false)
     {
         token.ThrowIfCancellationRequested(); Settings.Validate();
+        PingMs=null; LastChecked=null; ChecksSummary="Подключение устанавливается · доступность сайтов ещё не подтверждена";
         if(Updates.Pending&&(!Settings.AllTraffic||!Settings.KillSwitch)) throw new TunnelSafetyException("Восстановление обновления требует полного режима с kill switch.");
         Phase=reconnect?NetworkPhase.Reconnecting:NetworkPhase.Connecting;
         if(!Settings.Ready) throw new Exception("Откройте «Сервер» и нажмите «Подготовить VPS».");
@@ -377,10 +383,16 @@ public sealed class Network : IDisposable
             Write("Kill switch активен. Локальная сеть и транспорт VPS разрешены.");
         }
         RequireCurrentUplink(link,token);
+        Write("Маршрут до включения адаптера: "+TransportRoute.Read(Settings.Host,link).Describe(Settings.Host));
         await Launch(ConfigBuilder.Client(Settings,secret,false,physical),token); await WaitReady(token);
         Stage("Проверка выхода через VPS"); var pre=await ExitProbe(token);
         await StopCore(); RequireCurrentUplink(link,token); boundUplink=link; Stage("Включение сетевого адаптера");
         await Launch(ConfigBuilder.Client(Settings,secret,true,physical),token); await WaitReady(token);
+        RequireCurrentUplink(link,token);
+        Stage("Проверка маршрута транспорта VPS");
+        var transport=TransportRoute.Read(Settings.Host,link);
+        Write("Маршрут после включения адаптера: "+transport.Describe(Settings.Host));
+        if(!transport.Matches(link)) throw new TunnelSafetyException("Маршрут транспорта VPS после включения адаптера не использует выбранное физическое подключение «"+link.Name+"». Защита сохранена. "+transport.Describe(Settings.Host));
         Stage("Проверка выхода после включения адаптера"); var trace=await ExitProbe(token);
         if(Settings.AllTraffic)
         {
@@ -407,8 +419,8 @@ public sealed class Network : IDisposable
         PingMs=await WindowsNetwork.TcpPing(Settings.Host,Settings.ServerPort).WaitAsync(token); LastChecked=DateTime.Now;
         token.ThrowIfCancellationRequested();
         var good=diagnosticsOk&&trafficHealth.Recent(Now)<3;
-        SetState(good?NetworkPhase.Connected:NetworkPhase.Degraded,good?"Туннель подключён":"Туннель работает · есть предупреждения связи");
-        Write("Подключено. Выход: "+ExitIp+". Режим: "+(Settings.AllTraffic?"весь интернет-трафик":"выбранные сайты и приложения"));
+        SetState(good?NetworkPhase.Connected:NetworkPhase.Degraded,good?"Туннель подключён":diagnosticsOk?"Канал запущен · есть сбои связи с VPS":"Канал запущен · проверки сайтов не пройдены");
+        Write((good?"Подключено. Выход: ":"Канал запущен с проблемами связи. Выход: ")+ExitIp+". Режим: "+(Settings.AllTraffic?"весь интернет-трафик":"выбранные сайты и приложения"));
     }
     async Task Launch(string config,CancellationToken token)
     {
@@ -496,7 +508,7 @@ public sealed class Network : IDisposable
             catch(HttpRequestException ex) { Warning("Проверки выхода временно недоступны. Рабочий канал не перезапускается: "+ex.Message,"exit-probe-unavailable"); }
             diagnosticsOk=await VerifyServices(op.Token);
             var good=diagnosticsOk&&trafficHealth.Recent(Now)<3;
-            SetState(good?NetworkPhase.Connected:NetworkPhase.Degraded,good?"Туннель подключён":"Туннель работает · есть предупреждения связи");
+            SetState(good?NetworkPhase.Connected:NetworkPhase.Degraded,good?"Туннель подключён":diagnosticsOk?"Канал запущен · есть сбои связи с VPS":"Канал запущен · проверки сайтов не пройдены");
         }
         catch(OperationCanceledException) when(op.IsCancellationRequested) { }
         catch(TunnelSafetyException ex) { Critical(ex.Message,"route-safety"); CaptureIncident(ex.Message); wanted=false; await StopCore(); SetState(NetworkPhase.Blocked,"Проверьте маршрутизацию · подключение остановлено"); }
@@ -580,7 +592,7 @@ public sealed class Network : IDisposable
                     if(!healthPolicy.NeedsRestart(alive,succeeded))
                     {
                         if(!succeeded) { Warning("Контрольные адреса не ответили. Сохраняем канал до повторной проверки.","health-warning"); SetState(NetworkPhase.Degraded,"Канал запущен · ожидается повторная проверка"); }
-                        else { var good=diagnosticsOk&&trafficHealth.Recent(Now)<3; SetState(good?NetworkPhase.Connected:NetworkPhase.Degraded,good?"Туннель подключён":"Туннель работает · есть предупреждения связи"); }
+                        else { var good=diagnosticsOk&&trafficHealth.Recent(Now)<3; SetState(good?NetworkPhase.Connected:NetworkPhase.Degraded,good?"Туннель подключён":diagnosticsOk?"Канал запущен · есть сбои связи с VPS":"Канал запущен · проверки сайтов не пройдены"); }
                         continue;
                     }
                     if(!alive) Critical("Сетевой процесс неожиданно завершился. Нужна проверка журнала.","engine-failure");

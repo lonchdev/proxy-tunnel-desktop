@@ -17,7 +17,7 @@
  <Grid Background="#FAFBF9">
   <Grid.RowDefinitions><RowDefinition Height="68"/><RowDefinition Height="*"/><RowDefinition Height="36"/></Grid.RowDefinitions>
   <Border Grid.Row="0" Background="White" BorderBrush="#E5EAE5" BorderThickness="0,0,0,1" Padding="23,0">
-   <Grid><StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Border Background="#E9F4E9" CornerRadius="10" Width="34" Height="34"><TextBlock Text="∩" Foreground="#187444" FontSize="36" FontWeight="Bold" Margin="4,-14,0,0"/></Border><TextBlock Text="Proxy Tunnel" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center" Margin="12,0"/><TextBlock Text="ПРОТОТИП 0.1.11" Foreground="#8B968C" FontSize="10" VerticalAlignment="Center" Margin="9,2,0,0"/></StackPanel></Grid>
+   <Grid><StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Border Background="#E9F4E9" CornerRadius="10" Width="34" Height="34"><TextBlock Text="∩" Foreground="#187444" FontSize="36" FontWeight="Bold" Margin="4,-14,0,0"/></Border><TextBlock Text="Proxy Tunnel" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center" Margin="12,0"/><TextBlock Text="ПРОТОТИП 0.1.12" Foreground="#8B968C" FontSize="10" VerticalAlignment="Center" Margin="9,2,0,0"/></StackPanel></Grid>
   </Border>
   <Grid Grid.Row="1"><Grid.ColumnDefinitions><ColumnDefinition Width="196"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
    <Border Background="#F6F8F4" BorderBrush="#E3E9E2" BorderThickness="0,0,1,0" Padding="14,22,14,16">
@@ -31,7 +31,7 @@
    <Grid Grid.Column="1" Margin="32,26,32,0">
     <Grid.RowDefinitions><RowDefinition Height="54"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
     <Grid><TextBlock x:Name="PageTitle" Text="Обзор" FontSize="29" FontWeight="SemiBold"/><Border Background="#EFF3ED" CornerRadius="20" Padding="12,6" HorizontalAlignment="Right" VerticalAlignment="Top"><TextBlock x:Name="TopStatus" Text="●  Выключен" FontSize="12" Foreground="#617365"/></Border></Grid>
-    <Border x:Name="NoticeBox" Grid.Row="1" Background="#FFF1DE" CornerRadius="9" Padding="13,10" Margin="0,0,0,14" Visibility="Collapsed"><TextBlock x:Name="NoticeText" TextWrapping="Wrap" Foreground="#815524"/></Border>
+    <Border x:Name="NoticeBox" Grid.Row="1" Background="#FFF1DE" CornerRadius="9" Padding="13,10" Margin="0,0,0,14" Visibility="Collapsed"><DockPanel LastChildFill="True"><Button DockPanel.Dock="Right" Content="Копировать" Click="CopyNotice" Margin="12,0,0,0" VerticalAlignment="Top" ToolTip="Копировать полный текст сообщения"/><TextBlock x:Name="NoticeText" TextWrapping="Wrap" Foreground="#815524"/></DockPanel></Border>
     <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" Padding="0,0,8,12">
      <Grid>
       <StackPanel x:Name="OverviewPage">
