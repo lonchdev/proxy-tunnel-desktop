@@ -14,6 +14,29 @@ spec.loader.exec_module(observer)
 
 
 class ObserverTests(unittest.TestCase):
+    def test_service_fallback_preserves_unprivileged_process_evidence(self):
+        with tempfile.TemporaryDirectory() as root:
+            proc = pathlib.Path(root)/'817'
+            proc.mkdir()
+            (proc/'cmdline').write_bytes(b'/opt/proxy-tunnel-prototype/sing-box\0run\0-c\0/private/config\0')
+            (proc/'stat').write_text('817 (sing-box) S '+' '.join(['0']*18+['12345']))
+            with patch.object(observer,'run',side_effect=RuntimeError('system bus unavailable')):
+                result = observer.service_state(root)
+            self.assertEqual(result['source'],'proc_fallback')
+            self.assertEqual(result['MainPID'],'817')
+            self.assertEqual(result['process_start_ticks'],'12345')
+            self.assertFalse(result['systemd_metadata_available'])
+            self.assertNotIn('ActiveState',result)
+            self.assertNotIn('/private/config',json.dumps(result))
+
+    def test_service_fallback_does_not_claim_missing_process_is_stopped_unit(self):
+        with tempfile.TemporaryDirectory() as root:
+            with patch.object(observer,'run',side_effect=RuntimeError('system bus unavailable')):
+                result = observer.service_state(root)
+            self.assertEqual(result['observed_process_count'],0)
+            self.assertIsNone(result['MainPID'])
+            self.assertNotIn('ActiveState',result)
+
     def test_cpu_deltas_exclude_guest_double_count_and_measure_steal(self):
         before = [100,0,100,400,50,0,0,20]
         after = [110,0,120,440,60,0,0,40]

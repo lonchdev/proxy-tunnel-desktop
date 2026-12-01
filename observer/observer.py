@@ -172,9 +172,32 @@ def run(args):
     return done.stdout
 
 
-def service_state():
-    output = run(['systemctl','show',UNIT,'--no-pager','--property=ActiveState,SubState,Result,NRestarts,MainPID,MemoryCurrent,MemoryPeak,CPUUsageNSec,ExecMainStatus,ExecMainCode,LimitNOFILE'])
-    return dict(line.split('=',1) for line in output.splitlines() if '=' in line)
+def service_state(proc='/proc'):
+    try:
+        output = run(['systemctl','--system','show',UNIT,'--no-pager','--property=ActiveState,SubState,Result,NRestarts,MainPID,MemoryCurrent,MemoryPeak,CPUUsageNSec,ExecMainStatus,ExecMainCode,LimitNOFILE'])
+        result = dict(line.split('=',1) for line in output.splitlines() if '=' in line)
+        result['source'] = 'systemd'
+        return result
+    except RuntimeError as exc:
+        # Some VPS images expose systemd's private root socket but a broken
+        # system bus for unprivileged users. Keep the observer unprivileged.
+        # Process presence is evidence of a process, not proof of unit health.
+        matches, unreadable = [], 0
+        for path in pathlib.Path(proc).iterdir():
+            if not path.name.isdecimal():
+                continue
+            try:
+                first = (path/'cmdline').read_bytes().split(b'\0')[0]
+                if first == b'/opt/proxy-tunnel-prototype/sing-box':
+                    stat = (path/'stat').read_text().rsplit(')',1)[1].split()
+                    matches.append({'pid':int(path.name),'state':stat[0],'start_ticks':stat[19]})
+            except (OSError,ValueError,IndexError):
+                unreadable += 1
+        return {'source':'proc_fallback','systemd_metadata_available':False,
+                'metadata_warning':clean(str(exc))[:300], 'processes':matches,
+                'observed_process_count':len(matches),'unreadable_proc_entries':unreadable,
+                'MainPID':str(matches[0]['pid']) if len(matches)==1 else None,
+                'process_start_ticks':matches[0]['start_ticks'] if len(matches)==1 else None}
 
 
 class JournalReader:
@@ -271,7 +294,7 @@ def collect(root, interval=5, port=24443):
             record['service'] = service
             record['transport_port'] = port
             record['transport_tcp_listening'] = bool(run(['ss','-H','-lnt','sport = :'+str(port)]).strip())
-            marker = (service.get('ActiveState'),service.get('NRestarts'),service.get('MainPID'))
+            marker = (service.get('source'),service.get('ActiveState'),service.get('NRestarts'),service.get('MainPID'),service.get('process_start_ticks'))
             if previous_service is not None and marker != previous_service:
                 history.append({'time_utc':utc_now(),'kind':'service_change','previous':previous_service,'current':marker})
             previous_service = marker
