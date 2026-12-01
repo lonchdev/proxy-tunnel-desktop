@@ -53,18 +53,25 @@ internal static class Updates
         return manifest;
     }
     static bool ValidHash(string text)=>text!=null&&text.Length==64&&text.All(Uri.IsHexDigit);
-    static HttpClient Client()
+    internal static HttpClientHandler CheckHandler(UpdateCheckRoute route)
     {
-        var client=new HttpClient(new HttpClientHandler{UseProxy=true,Proxy=new WebProxy("http://127.0.0.1:"+ConfigBuilder.PortBase),AllowAutoRedirect=false}){Timeout=Timeout.InfiniteTimeSpan};
+        if(route is not (UpdateCheckRoute.Tunnel or UpdateCheckRoute.Ordinary)) throw new IOException("Проверка обновлений заблокирована активной защитой.");
+        return new HttpClientHandler{UseProxy=route==UpdateCheckRoute.Tunnel,Proxy=route==UpdateCheckRoute.Tunnel?new WebProxy("http://127.0.0.1:"+ConfigBuilder.PortBase):null,AllowAutoRedirect=false};
+    }
+    static HttpClient Client(UpdateCheckRoute route=UpdateCheckRoute.Tunnel)
+    {
+        var client=new HttpClient(CheckHandler(route)){Timeout=Timeout.InfiniteTimeSpan};
         client.DefaultRequestHeaders.UserAgent.ParseAdd("ProxyTunnel-Desktop/"+typeof(Updates).Assembly.GetName().Version);
+        client.DefaultRequestHeaders.CacheControl=new System.Net.Http.Headers.CacheControlHeaderValue{NoCache=true};
         return client;
     }
     internal static bool AllowedUrl(Uri uri)=>uri.Scheme=="https"&&uri.IsDefaultPort&&uri.UserInfo.Length==0&&(uri.Host.Equals("api.github.com",StringComparison.OrdinalIgnoreCase)||uri.Host.Equals("github.com",StringComparison.OrdinalIgnoreCase)&&uri.AbsolutePath.StartsWith("/"+Repository+"/releases/download/",StringComparison.Ordinal)||uri.Host.Equals("release-assets.githubusercontent.com",StringComparison.OrdinalIgnoreCase)||uri.Host.Equals("objects.githubusercontent.com",StringComparison.OrdinalIgnoreCase));
-    static async Task<HttpResponseMessage> Request(HttpClient client,string url,CancellationToken token)
+    internal static async Task<HttpResponseMessage> Request(HttpClient client,string url,CancellationToken token,Action? beforeRequest=null)
     {
         for(int i=0;i<6;i++)
         {
             var uri=new Uri(url); if(!AllowedUrl(uri)) throw new IOException("Недопустимый адрес обновления.");
+            beforeRequest?.Invoke(); token.ThrowIfCancellationRequested();
             var response=await client.GetAsync(uri,HttpCompletionOption.ResponseHeadersRead,token);
             if((int)response.StatusCode is 301 or 302 or 303 or 307 or 308)
             { var next=response.Headers.Location; response.Dispose(); if(next==null) throw new IOException("Пустое перенаправление."); url=new Uri(uri,next).AbsoluteUri; continue; }
@@ -72,17 +79,19 @@ internal static class Updates
         }
         throw new IOException("Слишком много перенаправлений загрузки.");
     }
-    static async Task<byte[]> Bytes(HttpClient client,string url,int limit,CancellationToken token)
+    static async Task<byte[]> Bytes(HttpClient client,string url,int limit,CancellationToken token,Action? beforeRequest=null)
     {
-        using var response=await Request(client,url,token); response.EnsureSuccessStatusCode();
+        using var response=await Request(client,url,token,beforeRequest); response.EnsureSuccessStatusCode();
         using var output=new MemoryStream(); using var input=await response.Content.ReadAsStreamAsync(token); var buffer=new byte[8192];
         int count; while((count=await input.ReadAsync(buffer,token))>0) { if(output.Length+count>limit) throw new IOException("Ответ сервера превышает ограничение."); output.Write(buffer,0,count); }
         return output.ToArray();
     }
-    public static async Task<UpdateOffer?> Check(CancellationToken token)
+    public static async Task<UpdateOffer?> Check(CancellationToken token,UpdateCheckRoute route=UpdateCheckRoute.Tunnel,Func<bool>? ordinaryAllowed=null)
     {
+        void EnsureRoute()=>UpdateCheckPolicy.Validate(route,ordinaryAllowed);
+        EnsureRoute();
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token); timeout.CancelAfter(TimeSpan.FromSeconds(45));
-        using var client=Client(); using var response=await Request(client,"https://api.github.com/repos/"+Repository+"/releases/latest",timeout.Token);
+        using var client=Client(route); using var response=await Request(client,"https://api.github.com/repos/"+Repository+"/releases/latest?check="+DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),timeout.Token,EnsureRoute);
         if(response.StatusCode==HttpStatusCode.NotFound) return null;
         response.EnsureSuccessStatusCode();
         using var input=await response.Content.ReadAsStreamAsync(timeout.Token); using var data=new MemoryStream(); var buffer=new byte[8192]; int count;
@@ -100,8 +109,9 @@ internal static class Updates
             if(!url.StartsWith("https://github.com/"+Repository+"/releases/download/",StringComparison.Ordinal)) throw new IOException("Файл находится за пределами репозитория.");
             return url;
         }
-        var json=await Bytes(client,Url("update.json"),65536,timeout.Token);
-        var signature=await Bytes(client,Url("update.sig"),64,timeout.Token);
+        var json=await Bytes(client,Url("update.json"),65536,timeout.Token,EnsureRoute);
+        var signature=await Bytes(client,Url("update.sig"),64,timeout.Token,EnsureRoute);
+        EnsureRoute();
         var manifest=Verify(json,signature);
         if(Version.Parse(manifest.Version)!=published) throw new IOException("Подписанная версия не соответствует выпуску GitHub.");
         return new(manifest,json,signature,Url(Asset),release.TryGetProperty("body",out var notes)?notes.GetString()??"":"");

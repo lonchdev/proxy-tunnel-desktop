@@ -339,15 +339,18 @@ public partial class MainWindow : Window
     {
         if(working||network.Busy) return;
         if(Updates.Pending) { await ResumeUpdate(); return; }
-        if(!network.Connected||!settings.AllTraffic||!settings.KillSwitch||!network.ProtectionArmed)
-        { ShowNotice("Для обновления подключите полный туннель с kill switch. Прямая загрузка не используется."); return; }
+        var checkRoute=UpdateCheckPolicy.Select(network.Connected,network.ProtectionArmed);
+        if(checkRoute==UpdateCheckRoute.Blocked)
+        { UpdateStatus.Text="Туннель выключен, но kill switch блокирует интернет. Проверка не обходит защиту; повторите её после восстановления связи или штатного снятия блокировки."; return; }
         using var cancel=new CancellationTokenSource(); updateOperation=cancel; UpdateTransaction? staged=null;
         working=true; UpdateButton.IsEnabled=false; CancelUpdateButton.Visibility=Visibility.Visible;
         try
         {
-            UpdateStatus.Text="Проверка подписанного выпуска через VPS…";
-            var offer=await Updates.Check(cancel.Token);
-            if(offer==null) { UpdateStatus.Text="Новой стабильной версии нет. Если это первый выпуск, он ещё не опубликован в Releases."; return; }
+            UpdateStatus.Text=checkRoute==UpdateCheckRoute.Tunnel?"Проверка подписанного выпуска через VPS…":"Проверка подписанного выпуска через обычное интернет-подключение…";
+            var offer=await Updates.Check(cancel.Token,checkRoute,()=>!network.Connected&&!network.ProtectionArmed);
+            if(offer==null) { UpdateStatus.Text="Новой стабильной версии нет. Источник: GitHub Releases · "+(checkRoute==UpdateCheckRoute.Tunnel?"через VPS":"обычное подключение"); return; }
+            if(!network.Connected||!settings.AllTraffic||!settings.KillSwitch||!network.ProtectionArmed)
+            { UpdateStatus.Text="Доступна версия "+offer.Manifest.Version+". Подпись проверена. Для загрузки и защищённой установки подключите полный туннель с kill switch и повторите проверку."; return; }
             var notes=offer.Notes.Length>3000?offer.Notes[..3000]+"…":offer.Notes;
             if(MessageBox.Show(this,"Доступна версия "+offer.Manifest.Version+".\n\n"+notes+"\n\nСкачать и установить? Во время замены файлов интернет будет заблокирован. После запуска туннель восстановится автоматически; при ошибке блокировка сохранится.","Обновление Proxy Tunnel",MessageBoxButton.YesNo,MessageBoxImage.Information)!=MessageBoxResult.Yes) { UpdateStatus.Text="Установка отменена."; return; }
             var transaction=await Updates.Stage(offer,message=>Dispatcher.BeginInvoke(()=>UpdateStatus.Text=message),cancel.Token);
